@@ -167,7 +167,9 @@ void DynamixelControl::initialize_motors()
 // Force-close all open clients
 void DynamixelControl::close_motors()
 {
-  for (auto c : DynamixelClient::get_open_clients())
+  // Copy the set: disconnect() erases from OPEN_CLIENTS while iterating.
+  auto clients = DynamixelClient::get_open_clients();
+  for (auto c : clients)
   {
     c->disconnect();
   }
@@ -202,13 +204,25 @@ void DynamixelControl::set_pos(const std::vector<float> &pos)
 // Read back (time, pos, vel, cur) adjusted by zero_pos_
 std::map<std::string, std::vector<float>> DynamixelControl::get_state(int retries)
 {
-  auto [t, pos, vel, cur] = client_->read_pos_vel_cur(retries);
-  for (size_t i = 0; i < pos.size(); ++i)
+  try
   {
-    pos[i] -= zero_pos_[i];
+    auto [t, pos, vel, cur] = client_->read_pos_vel_cur(retries);
+    for (size_t i = 0; i < pos.size() && i < zero_pos_.size(); ++i)
+    {
+      pos[i] -= zero_pos_[i];
+    }
+    last_state_ = {
+        {"pos", pos},
+        {"vel", vel},
+        {"cur", cur}};
+    return last_state_;
   }
-  return {
-      {"pos", pos},
-      {"vel", vel},
-      {"cur", cur}};
+  catch (const std::exception &e)
+  {
+    if (last_state_.empty())
+      throw;
+    // Transient bus error: keep the last good observation rather than
+    // reporting zeros (which would look like a large joint error).
+    return last_state_;
+  }
 }

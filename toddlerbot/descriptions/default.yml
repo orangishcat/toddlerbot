@@ -128,84 +128,84 @@ motors:
         motor: XC430
         group: arm
         zero_pos: 0
-        home_pos: 0.174533
+        home_pos: 0.062475
         kp: 600.0
         kd: 0.0
     left_shoulder_roll:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: 0.087266
+        home_pos: -3.115398
         kp: 600.0
         kd: 0.0
     left_shoulder_yaw_drive:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: 1.570796
+        home_pos: -0.050379
         kp: 600.0
         kd: 0.0
     left_elbow_roll:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: -0.523599
+        home_pos: 0.099601
         kp: 600.0
         kd: 0.0
     left_elbow_yaw_drive:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: -1.570796
+        home_pos: 3.079039
         kp: 600.0
         kd: 0.0
     left_wrist_pitch_drive:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: -1.22173
+        home_pos: 0.00034
         kp: 600.0
         kd: 0.0
     left_wrist_roll:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: 0
+        home_pos: 0.008165
         kp: 600.0
         kd: 0.0
     right_shoulder_pitch:
         motor: XC430
         group: arm
         zero_pos: 0
-        home_pos: -0.174533
+        home_pos: 0.067466
         kp: 600.0
         kd: 0.0
     right_shoulder_roll:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: 0.087266
+        home_pos: 3.124757
         kp: 600.0
         kd: 0.0
     right_shoulder_yaw_drive:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: -1.570796
+        home_pos: 0.135407
         kp: 600.0
         kd: 0.0
     right_elbow_roll:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: -0.523599
+        home_pos: 0.091942
         kp: 600.0
         kd: 0.0
     right_elbow_yaw_drive:
         motor: 2XL430
         group: arm
         zero_pos: 0
-        home_pos: 1.570796
+        home_pos: -0.135292
         kp: 600.0
         kd: 0.0
     right_wrist_pitch_drive:

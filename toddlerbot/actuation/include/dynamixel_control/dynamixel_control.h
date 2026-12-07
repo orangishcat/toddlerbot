@@ -68,4 +68,9 @@ private:
   int return_delay_time_;
 
   std::unique_ptr<DynamixelClient> client_;
+
+  // Last successfully read state, used if a transient bus error makes all
+  // retries fail. Never fabricate an all-zero state (that looks like a huge
+  // position error to the policy).
+  std::map<std::string, std::vector<float>> last_state_;
 };

@@ -9,6 +9,7 @@
 // static members
 std::set<DynamixelClient *> DynamixelClient::OPEN_CLIENTS;
 std::once_flag DynamixelClient::cleanup_flag;
+std::mutex DynamixelClient::comms_mutex_;
 
 inline double DynamixelClient::now()
 {
@@ -188,6 +189,10 @@ DynamixelClient::bulk_read(const std::vector<std::string> &attrs, int retries)
     int comm;
     {
       std::lock_guard<std::mutex> lock(comms_mutex_);
+      // A failed rxPacket leaves unread status packets in the UART buffer;
+      // they would be mistaken for responses to the next transaction.
+      if (attempt > 1)
+        port_handler_->clearPort();
       comm = bulk_reader_.txPacket();
       if (comm == COMM_SUCCESS)
       {
@@ -216,6 +221,13 @@ DynamixelClient::bulk_read(const std::vector<std::string> &attrs, int retries)
       break; // give up
     }
     retries--;
+  }
+
+  if (!success)
+  {
+    // Do not hand back an all-zero state: that looks like a multi-radian
+    // jump to the controller. Let the caller retry/use its last good state.
+    throw std::runtime_error("bulk_read failed on port " + port_name_);
   }
 
   auto t_rx = std::chrono::high_resolution_clock::now();
@@ -390,7 +402,8 @@ int DynamixelClient::signed_to_unsigned(int v, int s)
 
 void dynamixel_cleanup_handler()
 {
-  for (auto c : DynamixelClient::get_open_clients())
+  auto clients = DynamixelClient::get_open_clients();
+  for (auto c : clients)
     try
     {
       c->disconnect();

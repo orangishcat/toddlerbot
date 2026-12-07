@@ -24,11 +24,14 @@ except Exception as e:
 class RealWorld(BaseSim):
     """Real-world robot interface class."""
 
-    def __init__(self, robot: Robot):
+    def __init__(self, robot: Robot, max_target_step: float = 0.05):
         """Initializes the real-world robot interface.
 
         Args:
             robot (Robot): An instance of the Robot class containing configuration details.
+            max_target_step (float, optional): Maximum change in commanded motor
+                position per control step, in radians. Acts as a velocity limit
+                (0.05 rad/step at 50 Hz == 2.5 rad/s). Defaults to 0.05.
 
         Attributes:
             has_imu (bool): Indicates if the robot is equipped with an Inertial Measurement Unit (IMU).
@@ -38,6 +41,11 @@ class RealWorld(BaseSim):
         super().__init__("real_world")
 
         self.robot = robot
+        # Safety: never command a large jump in a single control step.
+        self.max_target_step = float(max_target_step)
+        self._last_motor_target: npt.NDArray[np.float32] | None = None
+        self._last_obs_motor_pos: npt.NDArray[np.float32] | None = None
+        self._clamped_steps = 0
 
         self.imu = None
         try:
@@ -63,8 +71,9 @@ class RealWorld(BaseSim):
             motor_ids_flat = np.array(
                 sum((self.motor_ids[key] for key in sorted(self.motor_ids)), [])
             )
-            self.motor_sort_idx = np.argsort(motor_ids_flat)
-            self.motor_unsort_idx = motor_ids_flat
+            # Motor IDs are joint indices; the bot may have gaps where joints
+            # are not assembled. Keep the actual IDs for padding/stripping.
+            self.present_motor_idx = motor_ids_flat.astype(int)
             self.motor_lens = [
                 len(self.motor_ids[key]) for key in sorted(self.motor_ids)
             ]
@@ -73,18 +82,19 @@ class RealWorld(BaseSim):
             print(f"Dynamixel controller not found: {e}")
 
         # Warm up the observation retrieval
-        imu_data = self.imu.get_latest_state()
-        counter = 0
-        while not imu_data:
-            counter += 1
-            print(
-                f"\rWaiting for real-world observation data... [{counter}]",
-                end="",
-                flush=True,
-            )
+        if self.imu is not None:
             imu_data = self.imu.get_latest_state()
+            counter = 0
+            while not imu_data:
+                counter += 1
+                print(
+                    f"\rWaiting for real-world observation data... [{counter}]",
+                    end="",
+                    flush=True,
+                )
+                imu_data = self.imu.get_latest_state()
 
-        print("\nData received.")
+            print("\nData received.")
 
     def step(self):
         """Perform a simulation step (no-op for real world interface)."""
@@ -117,7 +127,7 @@ class RealWorld(BaseSim):
         return motor_tor
 
     # @profile()
-    def get_observation(self, retries: int = 0):
+    def get_observation(self, retries: int = 2):
         """Retrieve and process sensor observations asynchronously.
 
         This method collects data from available sensors, such as Dynamixel motors and IMU, using asynchronous calls. It processes the collected data to generate a comprehensive observation object.
@@ -128,7 +138,7 @@ class RealWorld(BaseSim):
         Returns:
             An observation object containing processed sensor data, including motor states and, if available, IMU angular velocity and Euler angles.
         """
-        motor_state = dynamixel_cpp.get_motor_states(self.controllers, 0)
+        motor_state = dynamixel_cpp.get_motor_states(self.controllers, retries)
 
         all_motor_pos = []
         all_motor_vel = []
@@ -145,10 +155,19 @@ class RealWorld(BaseSim):
             all_motor_vel.extend(vel)
             all_motor_cur.extend(cur)
 
-        # Convert to numpy arrays
-        motor_pos = np.array(all_motor_pos, dtype=np.float32)[self.motor_sort_idx]
-        motor_vel = np.array(all_motor_vel, dtype=np.float32)[self.motor_sort_idx]
-        motor_cur = np.array(all_motor_cur, dtype=np.float32)[self.motor_sort_idx]
+        # Convert to numpy arrays, padding absent joints with zeros so the
+        # observation has the full robot.nu length expected by policies.
+        motor_pos = np.zeros(self.robot.nu, dtype=np.float32)
+        motor_vel = np.zeros(self.robot.nu, dtype=np.float32)
+        motor_cur = np.zeros(self.robot.nu, dtype=np.float32)
+        idx = self.present_motor_idx
+        # all_motor_* are collected in controller order, which is exactly the
+        # order of idx. Do NOT re-sort them here: sorting the values but
+        # assigning them to unsorted joint indices scrambles the observation.
+        motor_pos[idx] = np.array(all_motor_pos, dtype=np.float32)
+        motor_vel[idx] = np.array(all_motor_vel, dtype=np.float32)
+        motor_cur[idx] = np.array(all_motor_cur, dtype=np.float32)
+        self._last_obs_motor_pos = motor_pos
         motor_tor = self.motor_cur_to_tor(motor_cur, motor_vel)
 
         # Get the IMU data (optional)
@@ -182,7 +201,30 @@ class RealWorld(BaseSim):
         else:
             motor_pos = np.array(motor_angles, dtype=np.float32)
 
-        reordered_pos = motor_pos[self.motor_unsort_idx]
+        # Rate-limit the command so a bad observation or policy output cannot
+        # command a large jump in one control step. Start from the last
+        # observed position so the very first command is also bounded.
+        if self._last_motor_target is None:
+            start = self._last_obs_motor_pos
+            self._last_motor_target = (
+                start.copy() if start is not None else motor_pos.copy()
+            )
+        delta = motor_pos - self._last_motor_target
+        max_step = self.max_target_step
+        if np.any(np.abs(delta) > max_step):
+            self._clamped_steps += 1
+            if self._clamped_steps == 1:
+                worst = int(np.argmax(np.abs(delta)))
+                print(
+                    f"[RealWorld] target clamp active: "
+                    f"{self.robot.motor_ordering[worst]} requested "
+                    f"{delta[worst]:+.3f} rad, limited to {max_step:.3f} rad/step"
+                )
+        motor_pos = self._last_motor_target + np.clip(delta, -max_step, max_step)
+        self._last_motor_target = motor_pos
+
+        # Select only the assembled motors; their IDs are their joint indices.
+        reordered_pos = motor_pos[self.present_motor_idx]
         splits = np.split(reordered_pos, np.cumsum(self.motor_lens)[:-1])
         pos_vecs = [x.tolist() for x in splits]
         dynamixel_cpp.set_motor_pos(self.controllers, pos_vecs)

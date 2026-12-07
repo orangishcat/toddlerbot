@@ -140,7 +140,11 @@ private:
   std::map<std::string, std::vector<float>> data_dict_;
   std::vector<float> cur_scale_arr_;
 
-  std::mutex comms_mutex_;
+  // All clients share one USB-serial adapter. Concurrent tx/rx on several
+  // ports of the same CH9344 device contends for the USB bus and causes the
+  // SDK's short packet timeout to expire (usually on the busiest port).
+  // Serializing every Dynamixel transaction avoids that.
+  static std::mutex comms_mutex_;
 };
 
 void dynamixel_cleanup_handler();

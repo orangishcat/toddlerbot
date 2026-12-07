@@ -27,10 +27,11 @@
 #include <sys/time.h>
 #include <sys/ioctl.h>
 #include <linux/serial.h>
+#include <errno.h>
 
 #include "port_handler_linux.h"
 
-#define LATENCY_TIMER  1   // msec (USB latency timer)
+#define LATENCY_TIMER  16  // msec (packet-timeout margin; matches Dynamixel Python SDK)
                            // You should adjust the latency timer value. From the version Ubuntu 16.04.2, the default latency timer of the usb serial is '16 msec'.
                            // When you are going to use sync / bulk read, the latency timer should be loosen.
                            // the lower latency timer value, the faster communication speed.
@@ -150,7 +151,13 @@ int PortHandlerLinux::getBytesAvailable()
 
 int PortHandlerLinux::readPort(uint8_t *packet, int length)
 {
-  return read(socket_fd_, packet, length);
+  int n = read(socket_fd_, packet, length);
+  // The port is O_NONBLOCK. rxPacket() adds this return value to rx_length;
+  // returning -1 on "no data yet" decrements it and corrupts the packet
+  // buffer (=> "Incorrect status packet!"). Return 0 like the Python SDK.
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+    return 0;
+  return n;
 }
 
 int PortHandlerLinux::writePort(uint8_t *packet, int length)

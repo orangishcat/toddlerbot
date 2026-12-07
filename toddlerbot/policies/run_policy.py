@@ -119,9 +119,12 @@ def plot_results(
     for i, obs in enumerate(obs_list):
         time_obs_list.append(obs.time)
         # lin_vel_obs_list.append(obs.lin_vel)
-        ang_vel_obs_list.append(obs.ang_vel)
-        pos_obs_list.append(obs.pos)
-        euler_obs_list.append(obs.rot.as_euler("xyz", degrees=False))
+        if obs.ang_vel is not None:
+            ang_vel_obs_list.append(obs.ang_vel)
+        if obs.pos is not None:
+            pos_obs_list.append(obs.pos)
+        if obs.rot is not None:
+            euler_obs_list.append(obs.rot.as_euler("xyz", degrees=False))
         if obs.motor_cur is not None:
             cur_total_list.append(sum(abs(obs.motor_cur)))
 
@@ -189,30 +192,32 @@ def plot_results(
             blocking=True,
         )()
 
-    plot_line_graph(
-        np.array(ang_vel_obs_list).T,
-        time_obs_list,
-        legend_labels=["Roll (X)", "Pitch (Y)", "Yaw (Z)"],
-        title="Angular Velocities Over Time",
-        x_label="Time (s)",
-        y_label="Angular Velocity (rad/s)",
-        save_config=True,
-        save_path=exp_folder_path,
-        file_name="ang_vel_tracking",
-        blocking=True,
-    )()
-    plot_line_graph(
-        np.array(euler_obs_list).T,
-        time_obs_list,
-        legend_labels=["Roll (X)", "Pitch (Y)", "Yaw (Z)"],
-        title="Euler Angles Over Time",
-        x_label="Time (s)",
-        y_label="Euler Angles (rad)",
-        save_config=True,
-        save_path=exp_folder_path,
-        file_name="euler_tracking",
-        blocking=True,
-    )()
+    if ang_vel_obs_list:
+        plot_line_graph(
+            np.array(ang_vel_obs_list).T,
+            time_obs_list,
+            legend_labels=["Roll (X)", "Pitch (Y)", "Yaw (Z)"],
+            title="Angular Velocities Over Time",
+            x_label="Time (s)",
+            y_label="Angular Velocity (rad/s)",
+            save_config=True,
+            save_path=exp_folder_path,
+            file_name="ang_vel_tracking",
+            blocking=True,
+        )()
+    if euler_obs_list:
+        plot_line_graph(
+            np.array(euler_obs_list).T,
+            time_obs_list,
+            legend_labels=["Roll (X)", "Pitch (Y)", "Yaw (Z)"],
+            title="Euler Angles Over Time",
+            x_label="Time (s)",
+            y_label="Euler Angles (rad)",
+            save_config=True,
+            save_path=exp_folder_path,
+            file_name="euler_tracking",
+            blocking=True,
+        )()
     plot_joint_tracking(
         time_seq_dict,
         time_seq_ref_dict,
@@ -685,6 +690,7 @@ def main(args=None):
             policy.prep_duration = 0.0  # No prep phase needed - already at target
         if hasattr(policy, "is_prepared"):
             policy.is_prepared = True  # Mark as prepared
+        # Set time_start        policy.is_prepared = True  # Mark as prepared
         # Set time_start to 0 since we're skipping prep phase
         policy.time_start = 0.0
 

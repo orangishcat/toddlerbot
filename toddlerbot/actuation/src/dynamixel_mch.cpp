@@ -169,7 +169,8 @@ std::vector<std::shared_ptr<DynamixelControl>> create_controllers(
   for (size_t i = 0; i < all_ids.size(); ++i)
     id_to_index[all_ids[i]] = i;
 
-  // For each port, extract the corresponding slice of controller params
+  // Motor IDs are joint indices into the robot config. Use the ID directly
+  // so sparse ID sets (missing joints) map to the right parameters.
   for (const auto &[port, ids] : port_to_ids)
   {
     std::vector<float> kp_local, kd_local, zero_local;
@@ -177,11 +178,16 @@ std::vector<std::shared_ptr<DynamixelControl>> create_controllers(
 
     for (int id : ids)
     {
-      int idx = id_to_index.at(id);
-      kp_local.push_back(kp[idx]);
-      kd_local.push_back(kd[idx]);
-      zero_local.push_back(zero_pos[idx]);
-      mode_local.push_back(control_mode[idx]);
+      if (id < 0 || id >= (int)kp.size() || id >= (int)kd.size() ||
+          id >= (int)zero_pos.size() || id >= (int)control_mode.size())
+      {
+        throw std::runtime_error("Motor ID out of range of config arrays: " +
+                                 std::to_string(id));
+      }
+      kp_local.push_back(kp[id]);
+      kd_local.push_back(kd[id]);
+      zero_local.push_back(zero_pos[id]);
+      mode_local.push_back(control_mode[id]);
     }
 
     std::cout << "Detected motors on " << port << ": ";

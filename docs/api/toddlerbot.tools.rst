@@ -60,6 +60,14 @@ toddlerbot.tools.run\_sysID module
    :undoc-members:
    :show-inheritance:
 
+toddlerbot.tools.scan\_motors module
+------------------------------------
+
+.. automodule:: toddlerbot.tools.scan_motors
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 toddlerbot.tools.sim2real\_eval module
 --------------------------------------
 
