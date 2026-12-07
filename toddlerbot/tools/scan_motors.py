@@ -10,15 +10,65 @@ Example:
 
     # Restrict to a single port and use a different baudrate
     python toddlerbot/tools/scan_motors.py --port-pattern 'ttyCH9344USB5' --baudrate 1000000
+
+    # Map /dev names to the physical channel labels by watching the LEDs
+    python toddlerbot/tools/scan_motors.py --identify
 """
 
 import argparse
 import glob
 import re
+import time
 from typing import Dict, List
 
 from toddlerbot.actuation import dynamixel_cpp
 from toddlerbot.sim.robot import Robot
+
+
+def find_ports(port_pattern: str) -> List[str]:
+    """Return the sorted ``/dev`` entries whose name matches ``port_pattern``."""
+    pattern = re.compile(port_pattern)
+    return sorted(
+        path
+        for path in glob.glob("/dev/*")
+        if pattern.fullmatch(path.rsplit("/", 1)[-1])
+    )
+
+
+def identify_channels(
+    port_pattern: str,
+    baudrate: int,
+    protocol_version: int,
+    max_motor_id: int,
+    seconds: float,
+    cooldown: float,
+) -> None:
+    """Blink each port's activity LED in turn to map /dev names to labels.
+
+    Pings are harmless (read-only), but the serial traffic makes the per-channel
+    TX/RX LED flash. Watch the board and note which physical label lights up for
+    each printed device path, then pass that mapping to ``--port-pattern``.
+    """
+    ports = find_ports(port_pattern)
+    if not ports:
+        raise RuntimeError(f"No ports matched pattern {port_pattern!r}.")
+
+    print(
+        "Watch the board's channel LEDs. Each device path is driven for "
+        f"{seconds:.1f}s, then pauses {cooldown:.1f}s.\n"
+    )
+    for port in ports:
+        print(f">>> Driving {port} — watch which LED flashes ...", flush=True)
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                dynamixel_cpp.scan_port(port, baudrate, protocol_version, max_motor_id)
+            except Exception as exc:  # pragma: no cover - hardware dependent
+                print(f"[scan_motors] Error driving {port}: {exc}")
+                break
+        time.sleep(cooldown)
+
+    print("\nDone. Record the /dev path -> physical label mapping above.")
 
 
 def scan_ports(
@@ -38,12 +88,7 @@ def scan_ports(
     Returns:
         Mapping from device path to the sorted list of responding motor IDs.
     """
-    pattern = re.compile(port_pattern)
-    ports = sorted(
-        path
-        for path in glob.glob("/dev/*")
-        if pattern.fullmatch(path.rsplit("/", 1)[-1])
-    )
+    ports = find_ports(port_pattern)
 
     results: Dict[str, List[int]] = {}
     for port in ports:
@@ -100,7 +145,36 @@ def main():
         action="store_true",
         help="Exit with a non-zero status if any expected motor does not respond.",
     )
+    parser.add_argument(
+        "--identify",
+        action="store_true",
+        help="Drive each port in turn so its LED flashes, to map /dev names to "
+        "the board's physical channel labels. No motor scanning/reporting.",
+    )
+    parser.add_argument(
+        "--identify-seconds",
+        type=float,
+        default=2.0,
+        help="How long to drive each port in --identify mode (default: 2s).",
+    )
+    parser.add_argument(
+        "--identify-cooldown",
+        type=float,
+        default=1.0,
+        help="Pause between ports in --identify mode (default: 1s).",
+    )
     args = parser.parse_args()
+
+    if args.identify:
+        identify_channels(
+            args.port_pattern,
+            args.baudrate,
+            args.protocol_version,
+            args.max_id,
+            args.identify_seconds,
+            args.identify_cooldown,
+        )
+        return
 
     robot = Robot(args.robot)
     id_to_name = dict(zip(robot.motor_ids, robot.motor_ordering))

@@ -2,6 +2,7 @@
 .vscode/
 .cursor/
 ckpts/
+checkpoints
 datasets/
 !toddlerbot/manipulation/datasets
 plots/
