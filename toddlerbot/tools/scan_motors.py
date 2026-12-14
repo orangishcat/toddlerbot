@@ -13,16 +13,46 @@ Example:
 
     # Map /dev names to the physical channel labels by watching the LEDs
     python toddlerbot/tools/scan_motors.py --identify
+
+The scan applies the physical -> logical motor ID corrections from
+``toddlerbot.actuation.motor_id_map`` (documented in the README). Use
+``--no-remap`` to report the raw IDs flashed on the motors instead.
 """
 
 import argparse
+import errno
 import glob
+import os
 import re
 import time
 from typing import Dict, List
 
 from toddlerbot.actuation import dynamixel_cpp
+from toddlerbot.actuation.motor_id_map import mapping_description, physical_to_logical
 from toddlerbot.sim.robot import Robot
+
+
+def port_open_error(port: str) -> str | None:
+    """Return a human-readable reason if ``port`` cannot be opened."""
+    try:
+        fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            hint = (
+                "permission denied; add your user to the dialout group "
+                "(sudo usermod -aG dialout $USER) and log in again"
+            )
+        elif exc.errno == errno.EBUSY:
+            hint = (
+                "port is busy; close Dynamixel Wizard or any other program "
+                "using this serial port"
+            )
+        else:
+            hint = exc.strerror or str(exc)
+        return hint
+    else:
+        os.close(fd)
+        return None
 
 
 def find_ports(port_pattern: str) -> List[str]:
@@ -79,6 +109,9 @@ def scan_ports(
 ) -> Dict[str, List[int]]:
     """Ping all motor IDs on each port matching ``port_pattern``.
 
+    Returns raw physical IDs as flashed on the motors; the caller is responsible
+    for translating them to logical joint indices.
+
     Args:
         port_pattern: Regular expression matched against ``/dev`` entry names.
         baudrate: Serial baudrate used by the motors.
@@ -91,16 +124,30 @@ def scan_ports(
     ports = find_ports(port_pattern)
 
     results: Dict[str, List[int]] = {}
+    failed_ports: List[str] = []
     for port in ports:
+        error = port_open_error(port)
+        if error is not None:
+            print(f"[scan_motors] Cannot open {port}: {error}")
+            failed_ports.append(port)
+            continue
+
         try:
             ids = dynamixel_cpp.scan_port(
                 port, baudrate, protocol_version, max_motor_id
             )
         except Exception as exc:  # pragma: no cover - hardware dependent
             print(f"[scan_motors] Error scanning {port}: {exc}")
+            failed_ports.append(port)
             continue
         results[port] = sorted(ids)
         print(f"{port}: ids={sorted(ids)}")
+
+    if not results and failed_ports:
+        raise RuntimeError(
+            "Could not open or scan any matching port:\n  "
+            + "\n  ".join(failed_ports)
+        )
 
     return results
 
@@ -146,6 +193,12 @@ def main():
         help="Exit with a non-zero status if any expected motor does not respond.",
     )
     parser.add_argument(
+        "--no-remap",
+        action="store_true",
+        help="Report raw physical motor IDs without applying the known "
+        "physical -> logical ID corrections.",
+    )
+    parser.add_argument(
         "--identify",
         action="store_true",
         help="Drive each port in turn so its LED flashes, to map /dev names to "
@@ -185,6 +238,14 @@ def main():
         f"(IDs {expected[0]}..{expected[-1]})"
     )
 
+    if not args.no_remap:
+        rows = mapping_description()
+        if rows:
+            print("\nApplying physical -> logical motor ID corrections:")
+            for port, physical_id, logical_id in rows:
+                name = id_to_name.get(logical_id, "<unknown>")
+                print(f"  {port}: id {physical_id:2d} -> {logical_id:2d}  {name}")
+
     results = scan_ports(
         args.port_pattern, args.baudrate, args.protocol_version, args.max_id
     )
@@ -195,9 +256,17 @@ def main():
         )
 
     responded: Dict[int, List[str]] = {}
+    raw_ids = set()
     for port, ids in results.items():
-        for motor_id in ids:
-            responded.setdefault(motor_id, []).append(port)
+        raw_ids.update(ids)
+        for physical_id in ids:
+            logical_id = (
+                physical_id
+                if args.no_remap
+                else physical_to_logical(port, physical_id)
+            )
+            label = f"{port} (physical {physical_id})"
+            responded.setdefault(logical_id, []).append(label)
 
     found = sorted(responded)
     missing = [motor_id for motor_id in expected if motor_id not in responded]
@@ -217,7 +286,10 @@ def main():
         for motor_id in extra:
             print(f"  id {motor_id:2d} on {', '.join(responded[motor_id])}")
 
-    print(f"\nSummary: {len(found)}/{len(expected)} motors responding")
+    print(
+        f"\nSummary: {len(found)}/{len(expected)} expected joints responding "
+        f"({len(raw_ids)} unique physical IDs seen)"
+    )
 
     if args.fail_on_missing and missing:
         raise SystemExit(1)

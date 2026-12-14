@@ -106,6 +106,43 @@ Refer to [this page](https://hshi74.github.io/toddlerbot/software/01_setup.html)
 - The `toddlerbot` folder contains all the source code. You can find a detailed API documentation [here](https://hshi74.github.io/toddlerbot/sections/06_api.html).
 
 
+## Motor ID Mapping
+
+Some robots have Dynamixel EEPROM IDs that do not match the joint order in the robot description (for example, after a motor is replaced or flashed with a different ID). The control code uses a motor ID as an index into the per-joint configuration (`kp`, `kd`, `zero_pos`, ...), so this mismatch must be corrected in software.
+
+The corrections live in [`toddlerbot/actuation/motor_id_map.py`](toddlerbot/actuation/motor_id_map.py) and are applied by the motor scanner, zero-position calibration, and the real-world controller. The current ToddlerBot maps these physical IDs to logical joint indices:
+
+| Physical (flashed) ID | Logical joint ID | Joint |
+| :--: | :--: | :-- |
+| 25 | 23 | `right_shoulder_pitch` |
+| 23 | 24 | `right_shoulder_roll` |
+| 24 | 25 | `right_shoulder_yaw_drive` |
+| 4 | 5 | `left_hip_roll` |
+| 5 | 4 | `left_hip_pitch` |
+| 2 | 3 | `waist_act_2` |
+| 3 | 2 | `waist_act_1` |
+| 18 | 16 | `left_shoulder_pitch` |
+| 16 | 17 | `left_shoulder_roll` |
+| 17 | 18 | `left_shoulder_yaw_drive` |
+| 9 (neck bus) | 0 | `neck_yaw_drive` |
+| 10 | 11 | `right_hip_roll` |
+| 11 | 10 | `right_hip_pitch` |
+
+IDs not listed in the table are used as-is. The `9 -> 0` correction is port-specific: the left-leg bus also contains a physical motor ID 9, which is the correct `left_ankle_pitch` and is left unchanged. All other corrections are global because those physical IDs are unique on the robot.
+
+Use the scanner to see both physical and logical IDs:
+
+```bash
+python toddlerbot/tools/scan_motors.py --robot toddlerbot_2xc
+# Raw EEPROM IDs, without applying the correction table:
+python toddlerbot/tools/scan_motors.py --robot toddlerbot_2xc --no-remap
+```
+
+If the scanner reports `Cannot open /dev/ttyCH9344USBx`, the port is usually busy rather than broken. Close Dynamixel Wizard or any other program using that serial port. A `permission denied` error means the user is not in the `dialout` group; add them with `sudo usermod -aG dialout $USER` and log in again.
+
+If the motors are re-flashed with the expected IDs, or the wiring is changed, update or remove the entries in `motor_id_map.py` and the table above.
+
+
 ## Submitting an Issue
 For easier maintenance, we will ONLY monitor GitHub Issues and likely ignore questions from other sources.
 We welcome issues related to anything we’ve open-sourced, not just the codebase.

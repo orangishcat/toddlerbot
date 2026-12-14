@@ -8,6 +8,7 @@ import numpy as np
 import yaml
 
 from toddlerbot.actuation import dynamixel_cpp
+from toddlerbot.actuation.motor_id_map import create_mapped_controllers
 from toddlerbot.sim.robot import Robot
 
 # This script is used to calibrate the zero points of the Dynamixel motors.
@@ -39,38 +40,40 @@ def main(robot: Robot, parts: List[str]):
 
         print("Please answer 'yes' or 'no'.")
 
-    controllers = dynamixel_cpp.create_controllers(
+    (
+        controllers,
+        _ports,
+        physical_ids_by_controller,
+        logical_ids_by_controller,
+    ) = create_mapped_controllers(
+        robot,
         "ttyCH9344USB[0-9]+",  # "ttyUSB0",
-        robot.motor_kp_real,
-        robot.motor_kd_real,
-        np.zeros(robot.nu, dtype=np.float32),
-        ["extended_position"] * robot.nu,
         2000000,
-        1,
+        zero_pos=np.zeros(robot.nu, dtype=np.float32),
     )
     dynamixel_cpp.initialize(controllers)
 
-    motor_ids = dynamixel_cpp.get_motor_ids(controllers)
     motor_state = dynamixel_cpp.get_motor_states(controllers, -1)
 
-    if len(motor_state) == 0:
+    if len(motor_state) == 0 or not controllers:
         raise RuntimeError("No motors found. Please check the connections.")
 
-    all_motor_ids = []
-    all_motor_pos = []
-    for key in sorted(motor_ids.keys()):
-        ids = motor_ids[key]
-        pos = motor_state[key]["pos"]
-        # Append all ids and corresponding data
-        all_motor_ids.extend(ids)
-        all_motor_pos.extend(pos)
-
-    # Convert to numpy arrays
-    all_motor_ids = np.array(all_motor_ids)
-    motor_pos = np.array(all_motor_pos, dtype=np.float32)
-    # Sort everything by motor_ids
-    sort_idx = np.argsort(all_motor_ids)
-    motor_pos = motor_pos[sort_idx]
+    motor_pos = np.zeros(robot.nu, dtype=np.float32)
+    found_ids = set()
+    for i, (physical_ids, logical_ids) in enumerate(
+        zip(physical_ids_by_controller, logical_ids_by_controller)
+    ):
+        data = motor_state[f"controller_{i}"]
+        pos = data["pos"]
+        for j, (physical_id, logical_id) in enumerate(zip(physical_ids, logical_ids)):
+            if logical_id in found_ids:
+                print(
+                    f"[calibrate_zero] Duplicate logical motor ID {logical_id} "
+                    f"(controller {i}, physical ID {physical_id}); skipping."
+                )
+                continue
+            motor_pos[logical_id] = pos[j]
+            found_ids.add(logical_id)
 
     zero_pos = []
     for i, (name, pos) in enumerate(zip(robot.motor_ordering, motor_pos)):
@@ -118,6 +121,9 @@ def main(robot: Robot, parts: List[str]):
     print(f"Updating motor zero point at {motor_config_path}...")
     for id, name, pos in zip(robot.motor_ids, robot.motor_ordering, zero_pos):
         if id in motor_mask:
+            if id not in found_ids:
+                print(f"{name:<{max_name_len}} : not responding, skipping")
+                continue
             if name not in motor_config["motors"]:
                 motor_config["motors"][name] = {}
                 motor_config["motors"][name]["zero_pos"] = 0.0

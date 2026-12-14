@@ -12,6 +12,7 @@ import numpy.typing as npt
 from scipy.spatial.transform import Rotation as R
 
 from toddlerbot.actuation import dynamixel_cpp
+from toddlerbot.actuation.motor_id_map import create_mapped_controllers
 from toddlerbot.sim import BaseSim, Obs
 from toddlerbot.sim.robot import Robot
 
@@ -56,27 +57,27 @@ class RealWorld(BaseSim):
             print(f"IMU not found: {e}")
 
         self.controllers = []
+        self.present_motor_idx = np.array([], dtype=int)
+        self.motor_lens = []
         try:
-            self.controllers = dynamixel_cpp.create_controllers(
+            (
+                self.controllers,
+                self.motor_ports,
+                self.physical_motor_ids,
+                logical_motor_ids,
+            ) = create_mapped_controllers(
+                robot,
                 "ttyCH9344USB[0-9]+",  # "ttyUSB0",
-                robot.motor_kp_real,
-                robot.motor_kd_real,
-                robot.motor_zero_pos,
-                ["extended_position"] * robot.nu,
                 2000000,
-                1,
             )
             dynamixel_cpp.initialize(self.controllers)
-            self.motor_ids = dynamixel_cpp.get_motor_ids(self.controllers)
-            motor_ids_flat = np.array(
-                sum((self.motor_ids[key] for key in sorted(self.motor_ids)), [])
+            # Physical IDs are what the hardware answers on; logical IDs are
+            # indices into the robot configuration (joint order). The two can
+            # differ on robots whose motors were flashed in a different order.
+            self.present_motor_idx = np.array(
+                sum(logical_motor_ids, []), dtype=int
             )
-            # Motor IDs are joint indices; the bot may have gaps where joints
-            # are not assembled. Keep the actual IDs for padding/stripping.
-            self.present_motor_idx = motor_ids_flat.astype(int)
-            self.motor_lens = [
-                len(self.motor_ids[key]) for key in sorted(self.motor_ids)
-            ]
+            self.motor_lens = [len(ids) for ids in logical_motor_ids]
 
         except Exception as e:
             print(f"Dynamixel controller not found: {e}")
@@ -144,7 +145,7 @@ class RealWorld(BaseSim):
         all_motor_vel = []
         all_motor_cur = []
 
-        for key in sorted(self.motor_ids.keys()):
+        for key in sorted(motor_state.keys()):
             data = motor_state[key]
             pos = data["pos"]
             vel = data["vel"]
@@ -223,7 +224,8 @@ class RealWorld(BaseSim):
         motor_pos = self._last_motor_target + np.clip(delta, -max_step, max_step)
         self._last_motor_target = motor_pos
 
-        # Select only the assembled motors; their IDs are their joint indices.
+        # Select only the assembled motors and reorder joint-space commands
+        # into each controller's physical-ID order.
         reordered_pos = motor_pos[self.present_motor_idx]
         splits = np.split(reordered_pos, np.cumsum(self.motor_lens)[:-1])
         pos_vecs = [x.tolist() for x in splits]
